@@ -1,6 +1,6 @@
-# Two options for the officer-routing model
+# Options for the officer-routing model
 
-This note explains two ways to turn the work in
+This note explains our current plan and two ways to turn the work in
 [notebooks/02-model.ipynb](../notebooks/02-model.ipynb) into officer schedules.
 
 ## The idea in plain words
@@ -9,6 +9,11 @@ We want to decide how many parking officers to hire and where to send them, so
 that the fines they collect minus their wages is as large as possible. We don't
 know ahead of time which cars will be illegally parked, so we first **predict**
 and then **optimize** (choose the best plan).
+
+**Option 0: "What was the best we could have done?"** (our current plan)
+We use what actually happened: which cars were illegal and when each one was
+there. No prediction is needed. The optimization finds the best schedule after
+the fact.
 
 **Option 1: "Is this car illegal?"**
 We take the list of cars from the survey, including when each one arrived and
@@ -22,19 +27,20 @@ officer which segment to be on for every 15 minutes of the shift.
 
 **How they differ**
 
-| | Option 1 | Option 2 |
-|---|---|---|
-| The prediction is about | one car | one street segment for 15 minutes |
-| Prediction model | logistic regression | Poisson regression |
-| Do we know when cars arrive? | yes, from the survey | no, only how many to expect |
-| An officer's instruction | "ticket this car at 9:05" | "be on this segment from 9:00 to 9:15" |
-| Could we make the plan the day before? | no | yes |
+| | Option 0 (current) | Option 1 | Option 2 |
+|---|---|---|---|
+| The prediction is about | nothing, no prediction | one car | one street segment for 15 minutes |
+| Prediction model | none | logistic regression | Poisson regression |
+| Do we know which cars are illegal? | yes | no, only the chance | no, only how many to expect |
+| Do we know when cars arrive? | yes, from the survey | yes, from the survey | no, only how many to expect |
+| An officer's instruction | "ticket this car at 9:05" | "ticket this car at 9:05" | "be on this segment from 9:00 to 9:15" |
+| Could we make the plan the day before? | no | no | yes |
 
 **Option 2 is the more realistic one**, because in real life nobody knows when a
-particular car will arrive. Option 1 is closer to the optimization model already
-written in the README.
+particular car will arrive. Option 0 is the optimization model already written in
+the README, and Option 1 is a small change to it.
 
-## What both options share
+## What all options share
 
 - **A segment** is one side of one block (`ELMNTKEY`). There are 28.
 - **Two days.** Each segment was surveyed on different calendar dates. We call
@@ -47,6 +53,100 @@ written in the README.
   `PS-CVLZ`) and $63 in other loading zones (`L/UL`, `LOAD`, `PS-VEN`).
 - **Walking:** shortest walking path between segments, at 84 m per minute.
 - **A ticket** takes 2 minutes.
+
+---
+
+## Option 0: hindsight (our current plan)
+
+This is the [README's optimization model](../README.md#optimization-model) as
+written. It uses no prediction: it takes what actually happened on a day, including
+which cars were illegal and when each arrived and left, and finds the most
+profitable schedule.
+
+### Lookup table
+
+| Symbol | Plain meaning |
+|---|---|
+| $i$ | one parked car |
+| $j, l$ | street segments |
+| $k$ | one officer |
+| $t, t'$ | a minute of the day, 1 (7:00) to 660 (17:59) |
+| $x_i$ | 1 if car $i$ really was illegally parked |
+| $p$ | a shift start minute: 1, 61, 121 or 181 (the set $P$) |
+| $F_i$ | fine for car $i$ |
+| $C$ | cost of one officer's shift ($278.84) |
+| $a_i, e_i$ | first and last minute car $i$ is parked |
+| $s_i$ | segment where car $i$ is parked |
+| $\tau_{jl}$ | minutes to walk from segment $j$ to segment $l$ |
+| $y_i$ | **decision:** 1 if car $i$ is ticketed |
+| $z_{ikt}$ | **decision:** 1 if officer $k$ starts ticketing car $i$ at minute $t$ |
+| $u_{jkt}$ | **decision:** 1 if officer $k$ is on segment $j$ at minute $t$ |
+| $w_k$ | **decision:** 1 if officer $k$ is hired |
+| $v_{kp}$ | **decision:** 1 if officer $k$ takes the shift starting at $p$ |
+
+### Objective function
+
+```math
+\max \underbrace{\sum_{i} F_i x_i y_i}_{\text{fines}} - \underbrace{\sum_{k} C w_k}_{\text{officer wages}}
+```
+
+**In plain words:** add up the fine of every illegal car we ticket, then subtract
+the wage of every officer we hire. Make the result as large as possible.
+
+### Constraints (the rules)
+
+**Only illegally parked cars are ticketed.**
+
+```math
+y_i \le x_i
+```
+
+**1. The officer is on the car's segment for both minutes of the ticket.**
+
+```math
+z_{ikt} \le u_{s_i kt}, \qquad z_{ikt} \le u_{s_i k,t+1}
+```
+
+**2. Each hired officer has exactly one shift.**
+
+```math
+\sum_{p \in P} v_{kp} = w_k
+```
+
+**3. An officer writes one ticket at a time.** A ticket lasts 2 minutes, so at
+most one can have started in this minute or the one before.
+
+```math
+\sum_{i} \left( z_{ikt} + z_{ik,t-1} \right) \le 1
+```
+
+**4. A car counts as ticketed only if a ticket starts while it is parked.** This
+also stops a car being ticketed twice.
+
+```math
+y_i = \sum_{k} \sum_{t = a_i}^{e_i - 1} z_{ikt}
+```
+
+**5. Officers are only on the street during their shift.**
+
+```math
+u_{jkt} \le \sum_{p \in P \,:\, p \le t \le p + 479} v_{kp}
+```
+
+**6. Walking takes time.** An officer cannot be on segment $j$ and then on
+segment $l$ sooner than the walk allows.
+
+```math
+u_{jkt} + u_{lkt'} \le 1 \qquad j \ne l,\ 0 \le t' - t \le \tau_{jl}
+```
+
+**7. Every decision is yes or no** (0 or 1).
+
+### The catch
+
+**It is not realistic.** Nobody knows in advance when a car will arrive or whether
+it will be illegal, so this schedule could not be handed to an officer. Its use is
+as a **benchmark**: the most profit that was possible under these rules.
 
 ---
 
@@ -335,8 +435,8 @@ arrives on a segment, and not again while they stay. We have not decided.
 - **Score with real cars.** After the plan is made, we count the fines it would
   have earned against the cars that were actually there.
 - **Compare with hindsight.** We also solve each model using what really
-  happened. That is the best any plan could have done: for option 1, replace
-  $p_i$ with the true $x_i$; for option 2, replace the forecast with the actual
+  happened. That is the best any plan could have done: for option 1, this is
+  option 0; for option 2, replace the forecast with the actual
   illegal cars in each block.
 
 ## What is done and what is not
@@ -345,14 +445,14 @@ arrives on a segment, and not again while they stay. We have not decided.
 |---|---|
 | Logistic regression | built in the notebook |
 | Day 1 / day 2 data and Poisson forecast | built in the notebook |
-| README optimization model (option 1) | written out, not coded |
+| README optimization model (options 0 and 1) | written out, not coded |
 | Block-based optimization model (option 2) | proposed here, not coded |
 
 Before running option 1: the notebook's current $p_i$ values come from a model
 fitted on all cars, including the ones it predicts. For a fair test, each day's
 probabilities should come from a model fitted on the other day.
 
-## Limitations of both options
+## Limitations
 
 - Each segment has only two survey days, so each model learns from one day and is
   tested on the other.
