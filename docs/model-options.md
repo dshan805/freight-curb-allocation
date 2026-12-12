@@ -69,7 +69,7 @@ profitable schedule.
 |---|---|
 | $i$ | one parked car |
 | $j, l$ | street segments |
-| $k$ | one officer |
+| $k$ | possible officer (how many to allow is not yet set) |
 | $t, t'$ | a minute of the day, 1 (7:00) to 660 (17:59) |
 | $x_i$ | 1 if car $i$ really was illegally parked |
 | $p$ | a shift start minute: 1, 61, 121 or 181 (the set $P$) |
@@ -181,7 +181,7 @@ We replace that with the probability $p_i$. A $78 car with a 0.60 chance is wort
 |---|---|
 | $i$ | one parked car |
 | $j, l$ | street segments |
-| $k$ | one officer |
+| $k$ | possible officer (how many to allow is not yet set) |
 | $t, t'$ | a minute of the day, 1 (7:00) to 660 (17:59) |
 | $p$ | a shift start minute: 1, 61, 121 or 181 (the set $P$) |
 | $p_i$ | chance car $i$ is illegal (from the prediction). Not the same as $p$ |
@@ -309,8 +309,10 @@ it cannot tell the four blocks of an hour apart.
 
 The README model needs a list of cars with arrival and departure times. A
 forecast has no such list, so this option needs its own optimization model. It
-decides, for every officer and every block, **which segment to go to next**
-(staying put is allowed).
+decides, for every block, **which segments have an officer and where each
+officer goes next** (staying put is allowed). It also decides how many officers
+to hire. Officers are counted, not named, so nothing limits the number except
+profit.
 
 Walking eats into the block, so the same segment is worth less to an officer who
 has to walk there. We work out the value of every possible move **before**
@@ -342,91 +344,93 @@ A walk of 15 minutes or more cannot be made in one move.
 
 ### Lookup table
 
-| Symbol | Plain meaning |
-|---|---|
-| $j$ | segment the officer comes from |
-| $l$ | segment the officer goes to ($j = l$ means staying) |
-| $k$ | one officer |
-| $b$ | a 15-minute block, 1 (7:00) to 44 (17:45) |
-| $p$ | a shift start block: 1, 5, 9 or 13 (the set $P$) |
-| $\lambda_{lb}$ | expected illegal cars on segment $l$ in block $b$ (from the prediction) |
-| $\tau_{jl}$ | minutes to walk from $j$ to $l$ |
-| $m_{jl}$ | minutes left in the block after walking |
-| $g_{jlb}$ | cars the officer can expect to ticket after this move |
-| $F_{lb}$ | fine on segment $l$; if it has two space types, their average weighted by the forecast |
-| $C$ | cost of one officer's shift ($278.84) |
-| $q_{jlkb}$ | **decision:** 1 if officer $k$ goes from $j$ to $l$ for block $b$ |
-| $w_k$ | **decision:** 1 if officer $k$ is hired |
-| $v_{kp}$ | **decision:** 1 if officer $k$ takes the shift starting at $p$ |
-| $n_{lkb}$ | shorthand for $\sum_j q_{jlkb}$: 1 if officer $k$ is on $l$ in block $b$ |
+| Symbol | In the notebook | Plain meaning |
+|---|---|---|
+| $j$ | `from_segment` | segment the officer comes from |
+| $l$ | `to_segment` | segment the officer goes to ($j = l$ means staying) |
+| $b$ | `block` | a 15-minute block, 1 (7:00) to 44 (17:45) |
+| $p$ | `shift_start_blocks` | a shift start block: 1, 5, 9 or 13 (the set $P$) |
+| $\lambda_{lb}$ | `expected_illegal_cars` | expected illegal cars on segment $l$ in block $b$ (from the prediction) |
+| $\tau_{jl}$ | `walking_minutes` | minutes to walk from $j$ to $l$ |
+| $m_{jl}$ | `minutes_left` | minutes left in the block after walking |
+| $g_{jlb}$ | `expected_tickets` | cars the officer can expect to ticket after this move |
+| $F_{lb}$ | `average_fine` | fine on segment $l$; if it has two space types, their average weighted by the forecast |
+| $F_{lb}\, g_{jlb}$ | `move_value` | expected fines of the move |
+| $C$ | `officer_cost` | cost of one officer's shift ($278.84) |
+| $N_p$ | `officers_starting` | **decision:** how many officers take the shift starting at $p$ (a whole number, 0 or more) |
+| $q_{jlb}$ | `q` | **decision:** 1 if an officer goes from $j$ to $l$ for block $b$ |
+| $s_{lb}$ | `shift_begins` | **decision:** 1 if an officer starts their shift on $l$ in block $b$ |
+| $f_{lb}$ | `shift_ends` | **decision:** 1 if an officer's shift ends on $l$ in block $b$ |
+| $n_{lb}$ | `officers_at(l, b)` | shorthand for $\sum_j q_{jlb} + s_{lb}$: 1 if an officer is on $l$ in block $b$ |
 
 Everything down to $C$ is a **number we already have**. The model only chooses
-$q$, $w$ and $v$.
+$N$, $q$, $s$ and $f$.
+
+There is no officer index $k$ here. Officers are all the same, so the model counts
+how many there are instead of keeping a separate set of variables for each one.
+The number hired is $\sum_p N_p$, and the objective alone decides it.
 
 ### Objective function
 
 ```math
-\max \underbrace{\sum_{j,l,k,b} F_{lb}\, g_{jlb}\, q_{jlkb}}_{\text{expected fines}} - \underbrace{\sum_{k} C w_k}_{\text{officer wages}}
+\max \underbrace{\sum_{j,l,b} F_{lb}\, g_{jlb}\, q_{jlb} + \sum_{l,b} F_{lb}\, g_{llb}\, s_{lb}}_{\text{expected fines}} - \underbrace{\sum_{p \in P} C N_p}_{\text{officer wages}}
 ```
 
-**In plain words:** every possible move has a dollar value, $F_{lb} g_{jlb}$.
-The switch $q_{jlkb}$ is 1 for the moves the officers actually make and 0 for all
-others, so only the chosen moves are counted. Add them up, subtract wages, and
-make the result as large as possible.
+**In plain words:** every possible move has a dollar value, $F_{lb} g_{jlb}$. The
+switch $q_{jlb}$ is 1 for the moves the officers actually make and 0 for all
+others, so only the chosen moves are counted. The first block of a shift has no
+walk before it, so it is worth the same as staying on that segment, and
+$s_{lb}$ counts it. Add these up, subtract the wage for every officer hired
+($278.84 times the number starting at each time), and make the result as large
+as possible.
 
 An officer picks the move with the best result over the **whole shift**, not just
 the next block, because where they end up affects what they can reach later.
 
 ### Constraints (the rules)
 
-**1. Each hired officer has exactly one shift.**
+**1. Shifts start only at the start times.** The number of officers who begin
+on a segment in block $b$ equals $N_b$ if $b$ is a shift start, and 0 otherwise.
 
 ```math
-\sum_{p \in P} v_{kp} = w_k
+\sum_{l} s_{lb} = \begin{cases} N_b & b \in P \\ 0 & b \notin P \end{cases}
 ```
 
-**2. On shift, an officer makes exactly one move per block; off shift, none.** A
-shift is 32 blocks. This also means one segment at a time.
+**2. Shifts end 8 hours after they start.** A shift is 32 blocks, so officers who
+started at $p$ finish in block $p + 31$. An officer can only finish on a segment
+where they are.
 
 ```math
-\sum_{j,l} q_{jlkb} = \sum_{p \in P \,:\, p \le b \le p + 31} v_{kp}
+\sum_{l} f_{lb} = \sum_{p \in P \,:\, p + 31 = b} N_p, \qquad f_{lb} \le n_{lb}
 ```
 
-**3. A move starts where the officer just was.** You can only walk from $j$ if
-you were on $j$ in the block before.
+**3. On shift, every officer is on one segment; off shift, none.**
 
 ```math
-q_{jlkb} \le n_{jk,b-1} \qquad j \ne l
+\sum_{l} n_{lb} = \sum_{p \in P \,:\, p \le b \le p + 31} N_p
 ```
 
-**4. You can only stay where you already are.** Without this, an officer could
-jump to a new segment by calling it "staying" and skip the walk. The exception is
-the first block of a shift, when they may start anywhere.
+**4. A move starts where the officer just was.** In block $b$, the officers who
+leave segment $j$ are the ones who were on $j$ in the block before and did not
+finish their shift there. Staying counts as a move from $j$ to $j$, so an officer
+can only stay where they already were. In block 1 nobody has been anywhere yet.
 
 ```math
-q_{llkb} \le n_{lk,b-1} + v_{kb}
+\sum_{l} q_{jlb} = n_{j,b-1} - f_{j,b-1} \quad (b \ge 2), \qquad \sum_{l} q_{jl1} = 0
 ```
-
-Here $v_{kb}$ is 0 unless $b$ is a shift start, and $n_{lk0} = 0$.
 
 **5. Only one officer gets credit for a segment in a block.** Otherwise three
 officers on one segment would earn the same expected cars three times.
 
 ```math
-\sum_{k} n_{lkb} \le 1
+n_{lb} \le 1
 ```
 
-**6. Every decision is yes or no** (0 or 1).
+**6. Types of variable.** $q$, $s$ and $f$ are yes or no (0 or 1). $N_p$ is a whole
+number, 0 or more, with no upper limit.
 
 Walking time and the 2-minute ticket limit need no rules of their own: they are
 already inside $g_{jlb}$. Officers are not forced to move after a block.
-
-### The catch
-
-**Cars already parked are not counted.** The forecast counts cars that *arrive*
-in a block, so a car already waiting when an officer walks up earns nothing in
-the plan. One fix is to add the expected waiting cars when an officer first
-arrives on a segment, and not again while they stay. We have not decided.
 
 ---
 
@@ -446,7 +450,11 @@ arrives on a segment, and not again while they stay. We have not decided.
 | Logistic regression | built in the notebook |
 | Day 1 / day 2 data and Poisson forecast | built in the notebook |
 | README optimization model (options 0 and 1) | written out, not coded |
-| Block-based optimization model (option 2) | proposed here, not coded |
+| Block-based optimization model (option 2) | coded and solved in the notebook for day 1 |
+| Scoring the plan against the real cars | not done yet |
+
+The option 2 plan for a day uses the forecast made by the model trained on the
+other day. Planning day 1 uses the forecast from the model trained on day 2.
 
 Before running option 1: the notebook's current $p_i$ values come from a model
 fitted on all cars, including the ones it predicts. For a fair test, each day's

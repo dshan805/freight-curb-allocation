@@ -19,9 +19,21 @@ records the first proposal (maximize tickets, in two stages). The
 - **Segment-to-segment distances:** computed in the same notebook for the 28
   surveyed street segments, as straight-line distance and as walking distance
   on the OpenStreetMap street network. The notebook compares the two and maps
-  the walking route between two chosen segments.
-- **Optimization model:** written out [below](#optimization-model), not yet
-  coded or solved.
+  the walking route between two chosen segments. The walking distances are saved
+  to `data/segment_walking_m.csv` for the model notebook.
+- **Prediction models:** in `notebooks/02-model.ipynb`. A ridge logistic
+  regression gives the chance that a stay is illegal (option 1), and a ridge
+  Poisson regression forecasts the number of illegal cars on each segment in each
+  15-minute block (option 2). The Poisson model is trained on one survey day and
+  tested on the other, then the days swap.
+- **Optimization model:** the model [below](#optimization-model) (option 0,
+  hindsight) and the option 1 change to it are written out, not coded. The option
+  2 block model is coded in Pyomo and solved with Gurobi in `02-model.ipynb` for
+  day 1. Scoring that plan against the real cars is not done yet. The three
+  options are explained in [docs/model-options.md](docs/model-options.md).
+- **Sensor data:** `notebooks/03-sensor-data.ipynb` explores the Umojo and IPS
+  sensor events from 2025 on the same blocks. They cover different dates, have no
+  illegal parking label, and are not yet matched to the surveyed segments.
 
 ## Optimization model
 
@@ -29,7 +41,9 @@ The model is solved once for each survey date. It chooses how many officers to
 use, when each one starts, where they walk and which vehicles they ticket.
 
 It uses the observed arrival and departure times, so its result is the best plan
-in hindsight, not a forecast.
+in hindsight, not a forecast. This is option 0 in
+[docs/model-options.md](docs/model-options.md), which also describes the options
+that use a prediction.
 
 ### Assumptions
 
@@ -142,6 +156,8 @@ all 28 segments and the full day are included, so start testing on a small case.
 | Curb space inventory | SDOT ArcGIS API (`Curb_Space_Categories`) | Downloaded when the notebook runs |
 | Hourly temperature and precipitation | Open-Meteo archive API | Downloaded when the notebook runs |
 | Street network | OpenStreetMap, through OSMnx | Downloaded once and saved to `data/street_graph.graphml`, then loaded from that file |
+| Sensor events (Umojo, IPS) and the zone list | SMART project data | Local zip and JSON files in `data/`, read by `03-sensor-data.ipynb` |
+| Files our notebooks save | `01-eda.ipynb` | `data/idax1_with_weather.csv` (read by `02-model.ipynb` and `03-sensor-data.ipynb`), `data/segment_walking_m.csv` (read by `02-model.ipynb`) and `data/segment_straight_m.csv` |
 
 The notebook expects the survey files here:
 
@@ -149,7 +165,10 @@ The notebook expects the survey files here:
 data/SMART Project Data/dot_87983_DS1/
 ├── IDAX Round 1 Data Collection.csv
 ├── IDAX Round 2 Data Collection.csv
-└── IDAX Round 3 Data Collection.csv
+├── IDAX Round 3 Data Collection.csv
+├── Umojo Event Data.zip
+├── IPS Event Data.zip
+└── Seattle Zones.json
 ```
 
 Running the notebook needs an internet connection for the downloaded data and
@@ -175,7 +194,7 @@ Things to know before using the results:
 - Parking events can't be tied to a specific curb space, so each `ELMNTKEY`
   (one side of one block) is treated as one location, represented by the
   central point of its curb space.
-- The survey covers 28 of the 255 segments with at least one loading zone in the
+- The survey covers 28 of the 254 segments with at least one loading zone in the
   two neighborhoods (11%).
 - Walking distances move each central point to its nearest street node, so short
   distances are approximate. In 16 of 378 segment pairs the walking distance is
@@ -189,9 +208,9 @@ the known data problems.
 ```
 freight-curb-allocation/
 ├── data/               # raw data (not on Git, see .gitignore)
-├── docs/               # data pipeline notes
+├── docs/               # data pipeline notes, model options
 ├── lit_review/         # papers for the literature review
-├── notebooks/          # exploration and analysis (01-eda.ipynb)
+├── notebooks/          # 01-eda, 02-model (prediction and optimization), 03-sensor-data
 ├── CET 513 Project Plan Parking Enforcement in CVLZs.md
 ├── CET513-Project.pdf
 └── requirements.txt
