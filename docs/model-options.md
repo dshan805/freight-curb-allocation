@@ -434,6 +434,78 @@ already inside $g_{jlb}$. Officers are not forced to move after a block.
 
 ---
 
+## Option 2 with an 8-hour shift limit and a 10-officer limit
+
+This section changes Option 2 in two ways. It does not replace the Option 2
+section above, which stays as it is.
+
+- **Each officer works their own 8 hours.** Above, officers were one pool, so
+  nothing tied an officer to the 8 hours after their own start. Here every move
+  is tagged with the block $p$ where that officer's shift started.
+- **At most 10 officers are hired.** Above, only profit limited the number.
+
+Everything else (the forecast $\lambda_{lb}$, the move value $F_{lb}\, g_{jlb}$,
+the 15-minute blocks, the start blocks $P$ and the cost $C$) is the same as in
+Option 2.
+
+### Lookup table
+
+Only the symbols that change are listed.
+
+| Symbol | In the notebook | Plain meaning |
+|---|---|---|
+| $q_{pjlb}$ | `q` | **decision:** 1 if an officer whose shift started at $p$ goes from $j$ to $l$ for block $b$ |
+| $s_{pl}$ | `shift_begins` | **decision:** 1 if an officer whose shift starts at $p$ starts on segment $l$ |
+| $N_p$ | `officers_starting` | **decision:** how many officers take the shift starting at $p$ (a whole number, 0 or more) |
+
+There is no $f_{lb}$ (`shift_ends`) any more. An officer who started at $p$ simply
+has no moves after block $p + 31$.
+
+### Objective function
+
+```math
+\max \underbrace{\sum_{p,j,l,b} F_{lb}\, g_{jlb}\, q_{pjlb} + \sum_{p,l} F_{lp}\, g_{llp}\, s_{pl}}_{\text{expected fines}} - \underbrace{\sum_{p \in P} C N_p}_{\text{officer wages}}
+```
+
+**In plain words:** the same as Option 2, except that each move and each shift
+start now belongs to a shift start time $p$. The first block of a shift is block
+$p$ itself, worth the same as staying on that segment.
+
+### The two limits
+
+**8-hour shift.** An officer who starts at block $p$ can only move in blocks
+$p + 1$ to $p + 31$ (32 blocks in total, counting block $p$). The model has no
+$q_{pjlb}$ for any other block, so no officer can work past their 8 hours.
+
+**10 officers.**
+
+```math
+\sum_{p \in P} N_p \le 10
+```
+
+### Results for day 1
+
+| | Option 2 (no limits) | With both limits |
+|---|---|---|
+| Officers starting 7:00 | 10 | 2 |
+| Officers starting 8:00 | 2 | 2 |
+| Officers starting 9:00 | 1 | 0 |
+| Officers starting 10:00 | 15 | 6 |
+| Officers hired | 28 | 10 |
+| Expected fines | $35,189 | $20,320 |
+| Wages | $7,808 | $2,788 |
+| Expected profit | $27,381 | $17,531 |
+
+With the limit, profit is $9,850 lower, because the best plan wanted 28 officers.
+
+### Not written up yet
+
+The rules that connect one block to the next (where an officer starts, a move
+starts where the officer just was, one officer per segment) are not written for
+this version. They need to be indexed by $p$ in the same way.
+
+---
+
 ## How we judge the plans
 
 - **Score with real cars.** After the plan is made, we count the fines it would
